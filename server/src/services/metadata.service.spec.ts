@@ -332,16 +332,53 @@ describe(MetadataService.name, () => {
       });
     });
 
-    it('should prefer the 32-bit sensitivity tags over a saturated ISO', async () => {
-      const asset = AssetFactory.create();
-      mocks.assetJob.getForMetadataExtraction.mockResolvedValue(getForMetadataExtraction(asset));
-      mockReadTags({ ISO: 65_535, RecommendedExposureIndex: 128_000 });
+    it.each([
+      {
+        exif: { iso: 65_535, recommendedExposureIndex: 128_000, standardOutputSensitivity: 0 },
+        expected: 128_000,
+      },
+      {
+        exif: { iso: 65_535, recommendedExposureIndex: 128_000, standardOutputSensitivity: undefined },
+        expected: 128_000,
+      },
+      {
+        exif: { iso: 65_535, recommendedExposureIndex: 256_000, standardOutputSensitivity: 500 },
+        expected: 256_000,
+      },
+      {
+        exif: { iso: 65_535, recommendedExposureIndex: 0, standardOutputSensitivity: 128_000 },
+        expected: 128_000,
+      },
+      {
+        exif: { iso: 65_535, recommendedExposureIndex: undefined, standardOutputSensitivity: 512_000 },
+        expected: 512_000,
+      },
+      {
+        exif: { iso: 100, recommendedExposureIndex: 0, standardOutputSensitivity: 0 },
+        expected: 100,
+      },
+      {
+        exif: { iso: 200, recommendedExposureIndex: undefined, standardOutputSensitivity: undefined },
+        expected: 200,
+      },
+    ])(
+      'should read ISO values from tags with the most accurate data: $exif -> $expected',
+      async ({ exif, expected }) => {
+        const { iso, recommendedExposureIndex, standardOutputSensitivity } = exif;
+        const asset = AssetFactory.create();
+        mocks.assetJob.getForMetadataExtraction.mockResolvedValue(getForMetadataExtraction(asset));
+        mockReadTags({
+          ISO: iso,
+          RecommendedExposureIndex: recommendedExposureIndex,
+          StandardOutputSensitivity: standardOutputSensitivity,
+        });
 
-      await sut.handleMetadataExtraction({ id: asset.id });
-      expect(mocks.asset.upsertExif).toHaveBeenCalledWith(
-        expect.objectContaining({ exif: expect.objectContaining({ iso: 128_000 }) }),
-      );
-    });
+        await sut.handleMetadataExtraction({ id: asset.id });
+        expect(mocks.asset.upsertExif).toHaveBeenCalledWith(
+          expect.objectContaining({ exif: expect.objectContaining({ iso: expected }) }),
+        );
+      },
+    );
 
     it('should not delete latituide and longitude without reverse geocode', async () => {
       // regression test for issue 17511
@@ -808,7 +845,6 @@ describe(MetadataService.name, () => {
         birthtimeMs: asset.fileCreatedAt.valueOf(),
       } as Stats);
       mockReadTags({
-        Directory: 'foo/bar/',
         MotionPhoto: 1,
         MotionPhotoVideo: new BinaryField(0, ''),
         // The below two are included to ensure that the MotionPhotoVideo tag is extracted
@@ -863,7 +899,6 @@ describe(MetadataService.name, () => {
       } as Stats);
       mocks.assetJob.getForMetadataExtraction.mockResolvedValue(getForMetadataExtraction(asset));
       mockReadTags({
-        Directory: 'foo/bar/',
         EmbeddedVideoFile: new BinaryField(0, ''),
         EmbeddedVideoType: 'MotionPhoto_Data',
         MotionPhoto: 1,
@@ -915,7 +950,6 @@ describe(MetadataService.name, () => {
         birthtimeMs: asset.fileCreatedAt.valueOf(),
       } as Stats);
       mockReadTags({
-        Directory: 'foo/bar/',
         MotionPhoto: 1,
         MicroVideo: 1,
         MicroVideoOffset: 1,
@@ -980,7 +1014,6 @@ describe(MetadataService.name, () => {
         mocks.assetJob.getForMetadataExtraction.mockResolvedValue(getForMetadataExtraction(asset));
         mocks.asset.getById.mockImplementation((id) => Promise.resolve(id === motionAsset.id ? oldMotion : undefined));
         mockReadTags({
-          Directory: 'foo/bar/',
           MotionPhoto: 1,
           MicroVideo: 1,
           MicroVideoOffset: 1,
@@ -998,12 +1031,27 @@ describe(MetadataService.name, () => {
       },
     );
 
+    it('should not extract a motion photo video that lies outside the file', async () => {
+      const asset = AssetFactory.create();
+      mocks.assetJob.getForMetadataExtraction.mockResolvedValue(getForMetadataExtraction(asset));
+      mockReadTags({
+        MotionPhoto: 1,
+        MicroVideo: 1,
+        MicroVideoOffset: 2_147_483_647,
+        ContainerDirectory: [{ Item: { Semantic: 'MotionPhoto', Length: 1, Padding: -2_147_360_191 } }],
+      });
+
+      await sut.handleMetadataExtraction({ id: asset.id });
+
+      expect(mocks.storage.readFile).not.toHaveBeenCalled();
+      expect(mocks.asset.create).not.toHaveBeenCalled();
+    });
+
     it('should not create a new motion photo video asset if the hash of the extracted video matches an existing asset', async () => {
       const motionAsset = AssetFactory.create({ type: AssetType.Video, visibility: AssetVisibility.Hidden });
       const asset = AssetFactory.create({ livePhotoVideoId: motionAsset.id });
       mocks.assetJob.getForMetadataExtraction.mockResolvedValue(getForMetadataExtraction(asset));
       mockReadTags({
-        Directory: 'foo/bar/',
         MotionPhoto: 1,
         MicroVideo: 1,
         MicroVideoOffset: 1,
@@ -1027,7 +1075,6 @@ describe(MetadataService.name, () => {
       const asset = AssetFactory.create();
       mocks.assetJob.getForMetadataExtraction.mockResolvedValue(getForMetadataExtraction(asset));
       mockReadTags({
-        Directory: 'foo/bar/',
         MotionPhoto: 1,
         MicroVideo: 1,
         MicroVideoOffset: 1,
@@ -1054,7 +1101,6 @@ describe(MetadataService.name, () => {
       const asset = AssetFactory.create({ isExternal: true });
       mocks.assetJob.getForMetadataExtraction.mockResolvedValue(getForMetadataExtraction(asset));
       mockReadTags({
-        Directory: 'foo/bar/',
         MotionPhoto: 1,
         MicroVideo: 1,
         MicroVideoOffset: 1,
@@ -1088,7 +1134,6 @@ describe(MetadataService.name, () => {
         MediaGroupUUID: 'livePhoto',
         Make: 'test-factory.js',
         Model: "'mockel'",
-        ModifyDate: ExifDateTime.fromISO(dateForTest.toISOString()),
         Orientation: 0,
         ProfileDescription: 'extensive description',
         ProjectionType: 'equirectangular',
@@ -1614,22 +1659,6 @@ describe(MetadataService.name, () => {
             },
           ]);
         },
-      );
-    });
-
-    it('should handle invalid modify date', async () => {
-      const asset = AssetFactory.create();
-      mocks.assetJob.getForMetadataExtraction.mockResolvedValue(getForMetadataExtraction(asset));
-      mockReadTags({ ModifyDate: '00:00:00.000' });
-
-      await sut.handleMetadataExtraction({ id: asset.id });
-      expect(mocks.asset.upsertExif).toHaveBeenCalledWith(
-        expect.objectContaining({
-          exif: expect.objectContaining({
-            modifyDate: expect.any(Date),
-          }),
-          lockedPropertiesBehavior: 'skip',
-        }),
       );
     });
 
