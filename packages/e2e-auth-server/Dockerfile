@@ -1,4 +1,4 @@
-FROM ghcr.io/immich-app/base-server-dev:202612151107@sha256:5525125d2d576ec2ca1bbd243df684f1d761fc06df430f3a9a13d24b55754bf3
+FROM ghcr.io/immich-app/base-server-dev:202612190043@sha256:e71d7c0dd51e25069d7b295b698bd5a91156df4d917250debb42790c6c459d5b
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
   CI=1 \
   COREPACK_HOME=/tmp
